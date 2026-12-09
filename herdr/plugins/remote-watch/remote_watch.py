@@ -6,6 +6,10 @@ the event belongs to, it fetches the repo's remote in the background. The
 sidebar's built-in git_status then shows the ahead/behind counts, and a toast
 appears once per new remote head when the space is behind its upstream.
 
+It also reports a `$dirty` workspace token on every event: "● N" when the
+working tree has N changed/untracked files, cleared when it is clean. Add
+"$dirty" to [ui.sidebar.spaces] rows in config.toml to show it.
+
 It only ever fetches. It never pulls, merges or touches the working tree.
 
 Debug outside a hook:
@@ -40,7 +44,7 @@ def herdr(*args):
 
 
 def all_spaces():
-    """(label, cwd) for every open workspace, taken from its first pane."""
+    """(workspace_id, label, cwd) for every open workspace, taken from its first pane."""
     snap = herdr("api", "snapshot").get("result", {}).get("snapshot", {})
     labels = {w["workspace_id"]: w.get("label", "") for w in snap.get("workspaces", [])}
     seen, spaces = set(), []
@@ -48,18 +52,19 @@ def all_spaces():
         wid, cwd = pane.get("workspace_id"), pane.get("cwd")
         if wid and cwd and wid not in seen:
             seen.add(wid)
-            spaces.append((labels.get(wid, ""), cwd))
+            spaces.append((wid, labels.get(wid, ""), cwd))
     return spaces
 
 
 def event_space():
-    """(label, cwd) of the workspace the triggering event belongs to."""
+    """(workspace_id, label, cwd) of the workspace the triggering event belongs to."""
     try:
         ctx = json.loads(os.environ.get("HERDR_PLUGIN_CONTEXT_JSON", "{}"))
     except ValueError:
         return None
+    wid = ctx.get("workspace_id") or os.environ.get("HERDR_WORKSPACE_ID")
     cwd = ctx.get("workspace_cwd") or ctx.get("focused_pane_cwd")
-    return (ctx.get("workspace_label", ""), cwd) if cwd else None
+    return (wid, ctx.get("workspace_label", ""), cwd) if cwd else None
 
 
 # ---------- git ----------
@@ -79,6 +84,18 @@ def fetch(repo, remote):
     ssh = env.get("GIT_SSH_COMMAND") or git(repo, "config", "core.sshCommand") or "ssh"
     env["GIT_SSH_COMMAND"] = ssh + " -o BatchMode=yes -o ConnectTimeout=5"
     return git(repo, "fetch", "--quiet", remote, timeout=FETCH_TIMEOUT, env=env) is not None
+
+
+def report_dirty(wid, repo):
+    """Set the space's $dirty token to "● N" changed files, or clear it."""
+    if not wid:
+        return
+    status = git(repo, "status", "--porcelain", "--untracked-files=normal") if repo else None
+    changed = len(status.splitlines()) if status else 0
+    seq = str(time.time_ns() // 1000)   # newer reports win if hooks race
+    token = ["--token", f"dirty=● {changed}"] if changed else ["--clear-token", "dirty"]
+    herdr("workspace", "report-metadata", wid, "--source", "alkait.remote-watch",
+          "--seq", seq, *token)
 
 
 # ---------- state ----------
@@ -106,8 +123,9 @@ class State:
 
 # ---------- check ----------
 
-def check(label, cwd, force=False):
+def check(wid, label, cwd, force=False):
     repo = git(cwd, "rev-parse", "--show-toplevel")
+    report_dirty(wid, repo)   # every event, not throttled: it's a local check
     if not repo:
         return
     branch = git(repo, "symbolic-ref", "-q", "HEAD")
@@ -157,14 +175,14 @@ def check(label, cwd, force=False):
 
 def main(argv):
     if "--cwd" in argv:
-        check("", os.path.abspath(argv[argv.index("--cwd") + 1]), force=True)
+        check(None, "", os.path.abspath(argv[argv.index("--cwd") + 1]), force=True)
         return 0
     if "--all" in argv or os.environ.get("HERDR_PLUGIN_EVENT") == "startup":
         seen = set()
-        for label, cwd in all_spaces():
-            if cwd not in seen:
-                seen.add(cwd)
-                check(label, cwd, force="--all" in argv)
+        for wid, label, cwd in all_spaces():
+            if (wid, cwd) not in seen:
+                seen.add((wid, cwd))
+                check(wid, label, cwd, force="--all" in argv)
         return 0
     space = event_space()
     if space:

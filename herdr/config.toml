@@ -31,6 +31,14 @@ description = "open a space"
 width = 64
 height = 18
 
+# Space rows: default layout plus $dirty (uncommitted files), reported by the
+# remote-watch plugin. git_status is herdr's built-in ahead/behind counts.
+[ui.sidebar.spaces]
+rows = [
+  ["state_icon", "workspace"],
+  ["branch", "git_status", { token = "$dirty", fg = "#e5c07b" }],
+]
+
 # Toggle notification sounds on/off (flips [ui.sound].enabled and reloads).
 [[keys.command]]
 key = "prefix+m"
