@@ -3,6 +3,9 @@ onboarding = false
 [ui]
 confirm_close = false
 
+[ui.toast]
+delivery = "herdr"
+
 [terminal]
 default_shell = "/bin/zsh"
 
@@ -27,3 +30,13 @@ command = "python3 ~/.config/herdr/scripts/space-picker.py"
 description = "open a space"
 width = 64
 height = 18
+
+# Toggle notification sounds on/off (flips [ui.sound].enabled and reloads).
+[[keys.command]]
+key = "prefix+m"
+type = "shell"
+command = "python3 ~/.config/herdr/scripts/toggle-sound.py"
+description = "toggle notification sounds"
+
+[ui.sound]
+enabled = false
